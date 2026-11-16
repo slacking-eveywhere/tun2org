@@ -9,6 +9,9 @@
 # installs into ~/.local/bin. ~/.tun2org (config, known_hosts, state) is
 # never touched.
 #
+# Uninstall: re-download this script and run `install.sh uninstall`, or just
+# delete ~/.local/bin/{ntun,ntun-agent} (and ~/.tun2org if you want it gone).
+#
 # Developers: build/test/local-install live in the Makefile (`make help`).
 set -euo pipefail
 
@@ -24,12 +27,14 @@ err() { echo "ntun: $*" >&2; }
 # ---------------------------------------------------------------- platform
 
 plat() {
-    case "$(uname -s)/$(uname -m)" in
+    OS="$(uname -s)"
+    MACH="$(uname -m)"
+    case "$OS/$MACH" in
         Linux/x86_64)  echo linux_amd64 ;;
         Linux/aarch64|Linux/arm64) echo linux_arm64 ;;
         Darwin/arm64)  echo darwin_arm64 ;;
         *)
-            err "unsupported platform: $(uname -s)/$(uname -m)"
+            err "unsupported platform: $OS/$MACH"
             err "supported: linux/amd64, linux/arm64, darwin/arm64"
             exit 1
             ;;
@@ -72,7 +77,7 @@ install() {
     for bin in ntun ntun-agent; do
         local f="${bin}_${p}"
         fetch "$BASE/$f" > "$tmp/$f"
-        want="$(grep " $f\$" "$tmp/SHA256SUMS" | cut -d' ' -f1)"
+        want="$(grep " $f\$" "$tmp/SHA256SUMS" | cut -d' ' -f1 || true)"
         if [ -z "$want" ]; then
             err "no checksum for $f in SHA256SUMS — refusing to install"; exit 1
         fi
@@ -88,7 +93,7 @@ install() {
     cp "$tmp/ntun-agent_${p}" "$BIN_DIR/ntun-agent"
     chmod +x "$BIN_DIR/ntun" "$BIN_DIR/ntun-agent"
 
-    if [ "$(uname -s)" = "Linux" ] && [ "$SETCAP" = "1" ] && command -v setcap >/dev/null 2>&1; then
+    if [ "$OS" = "Linux" ] && [ "$SETCAP" = "1" ] && command -v setcap >/dev/null 2>&1; then
         setcap cap_net_admin+ep "$BIN_DIR/ntun" 2>/dev/null \
             || err "setcap failed; use 'sudo ntun up' (or re-run installer with sudo)"
     fi
@@ -101,7 +106,7 @@ install() {
 
     echo
     echo "ntun: installed into $BIN_DIR:"
-    "$BIN_DIR/ntun" version
+    "$BIN_DIR/ntun" version || err "ntun failed to run — install may be broken"
     case ":$PATH:" in
         *":$BIN_DIR:"*) ;;
         *) echo "ntun: NOTE: $BIN_DIR is not on your PATH — add it." ;;
