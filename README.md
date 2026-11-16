@@ -7,6 +7,50 @@ Supported platforms: **linux/amd64, linux/arm64, macOS/Apple Silicon (arm64)**.
 The client needs `CAP_NET_ADMIN` (the installer grants it via `setcap`, or use
 `sudo`).
 
+## Why not a native SSH tunnel?
+
+An OpenSSH client can already forward traffic (`ssh -L`, `-D` SOCKS, `-w`
+TUN). tun2org exists for the cases where those fall short:
+
+- **TCP forwarding disabled.** Hardened servers set `AllowTcpForwarding no`;
+  `-L`/`-D` then fail outright. tun2org's agent rides a plain session channel
+  (an exec), so it works where OpenSSH forwarding is deliberately blocked.
+- **Zero app reconfiguration.** Port forwards and SOCKS mean editing every
+  client (proxy settings, port numbers). tun2org routes whole subnets through
+  a TUN device — every TCP/UDP app just works, unaware.
+- **UDP and DNS.** `-D` SOCKS is TCP-only; DNS usually leaks to the local
+  network. tun2org forwards UDP and can hijack/hijack-relay DNS over the
+  tunnel.
+- **Nothing installed remotely.** The agent is uploaded and cached on first
+  connection over the SSH session itself. No root, no packages, no config on
+  the server — an SSH login is the only requirement.
+- **Sane operations.** Auto-reconnect with bounded backoff, keepalive pings,
+  crash-safe teardown (routes/TUN/state cleaned up even after `kill -9`),
+  `ntun test` probes, TOFU host-key pinning, per-profile colored logs, and
+  multi-profile management in one process (`docker compose` style).
+
+### Capability matrix
+
+| Capability | tun2org | `ssh -L` (port forward) | `ssh -D` (SOCKS) | `ssh -w` (tun) |
+| --- | :-: | :-: | :-: | :-: |
+| Works when TCP forwarding is disabled (`AllowTcpForwarding no`) | ✅ | ❌ | ❌ | ❌ |
+| Apps need no proxy/port configuration | ✅ | ❌ | ❌ | ✅ |
+| Whole subnets routed transparently | ✅ | ❌ | ❌ | manual ifconfig both ends |
+| TCP forwarding | ✅ | ✅ | ✅ | ✅ |
+| UDP forwarding | ✅ | ❌ | ❌ | ✅ (raw) |
+| DNS through the tunnel (hijack + remote relay) | ✅ | ❌ | leaks by default | manual |
+| Multiple named profiles, one process | ✅ | one per command | one per command | one per command |
+| Remote setup required | SSH login only | — | — | root + kernel TUN config |
+| Reconnect with backoff + keepalive | ✅ | ✅ (TCP only) | ✅ (TCP only) | ✅ |
+| Crash-safe cleanup (routes, TUN, state) | ✅ | n/a | n/a | stale ifconfig/routes |
+| Jump host | ✅ (`proxy_command`) | ✅ (`ProxyJump`) | ✅ (`ProxyJump`) | ✅ |
+| Host key pinning / TOFU | ✅ | OpenSSH known_hosts | OpenSSH known_hosts | OpenSSH |
+| Per-profile colored logs, `check`, `test`, `down` | ✅ | ❌ | ❌ | ❌ |
+
+The native OpenSSH options are the right tool for quick one-off forwards.
+tun2org is the right tool when it must be transparent, cover UDP/DNS, run
+against hardened servers, or be managed as a set of named tunnels.
+
 ## Install / update
 
 One line — installs into `~/.local/bin`, no Go required:
