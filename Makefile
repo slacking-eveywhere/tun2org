@@ -15,6 +15,22 @@ COMMIT  := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 DIRTY   := $(shell test -n "$$(git status --porcelain 2>/dev/null)" && echo -dirty || true)
 LDFLAGS := -s -w -X ntun-ng/internal/version.Commit=$(COMMIT)$(DIRTY)
 
+# Go toolchain. Defaults to `go` on make's PATH. Override when the toolchain
+# lives off make's PATH (common under sudo/root: login-shell PATH additions do
+# not reach /bin/sh) or to pin a specific one:
+#   make GO=/usr/local/go/bin/go build
+GO ?= go
+
+# require-go fails fast with actionable guidance instead of the cryptic
+# "/bin/sh: 6: go: not found" when $(GO) is unreachable.
+define require-go
+	@if ! command -v '$(GO)' >/dev/null 2>&1; then \
+		echo "ntun: Go toolchain not found on make's PATH ('$(GO)')" >&2; \
+		echo "ntun: install Go, or point make at it: make GO=/path/to/go build" >&2; \
+		exit 1; \
+	fi
+endef
+
 UNAME   := $(shell uname -s)
 UNAME_M := $(shell uname -m)
 ifeq ($(UNAME)/$(UNAME_M),Linux/x86_64)
@@ -46,29 +62,34 @@ help:
 	@echo "vars: BIN_DIR=$(BIN_DIR) DIST=$(DIST) TARGETS='$(TARGETS)'"
 
 fmt:
+	$(call require-go)
 	gofmt -w cmd internal
 
 vet:
+	$(call require-go)
 	go vet ./...
 
 test:
+	$(call require-go)
 	go test -timeout 300s ./...
 
 test-race:
+	$(call require-go)
 	go test -race -count=2 -timeout 300s ./internal/mux/ ./internal/relay/
 
 e2e:
 	./testenv/run.sh
 
 build:
+	$(call require-go)
 	rm -f $(DIST)/ntun_* $(DIST)/ntun-agent_* $(DIST)/SHA256SUMS
 	mkdir -p $(DIST)
 	echo "ntun: building static binaries (commit $(COMMIT)$(DIRTY)) into $(DIST)/..."
 	for t in $(TARGETS); do
 		os=$${t%%_*}; arch=$${t##*_}
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath \
 			-ldflags '$(LDFLAGS)' -o $(DIST)/ntun_$$t ./cmd/ntun
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath \
 			-ldflags '$(LDFLAGS)' -o $(DIST)/ntun-agent_$$t ./cmd/ntun-agent
 	done
 	(cd $(DIST) && { sha256sum ntun_* ntun-agent_* 2>/dev/null || shasum -a 256 ntun_* ntun-agent_*; } > SHA256SUMS)
