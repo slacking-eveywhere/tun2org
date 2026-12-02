@@ -15,6 +15,8 @@
 # Developers: build/test/local-install live in the Makefile (`make help`).
 set -euo pipefail
 
+OS=
+MACH=
 REPO="slacking-eveywhere/tun2org"
 BRANCH="main"
 BASE="${NTUN_BASE:-https://raw.githubusercontent.com/${REPO}/${BRANCH}/dist}"
@@ -23,8 +25,6 @@ SHARE_DIR="$HOME/.tun2org"
 SETCAP="${SETCAP:-1}"
 
 err() { echo "ntun: $*" >&2; }
-
-# ---------------------------------------------------------------- platform
 
 plat() {
     OS="$(uname -s)"
@@ -60,8 +60,6 @@ sha() { # sha FILE -> hex digest
         err "need sha256sum or shasum to verify binaries"; exit 1
     fi
 }
-
-# ---------------------------------------------------------------- install
 
 install() {
     local p
