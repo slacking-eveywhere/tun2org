@@ -100,9 +100,14 @@ func (d *sshDialer) DialSession(ctx context.Context) (io.ReadWriteCloser, error)
 
 // connect dials the SSH server with the configured auth + mode.
 func (d *sshDialer) connect(ctx context.Context) (*ssh.Client, error) {
-	authMethods, err := d.authMethods()
+	authMethods, closeAgent, err := d.authMethods()
 	if err != nil {
 		return nil, err
+	}
+	// Agent signers are bound to their socket connection; keep it alive
+	// through the handshake (the last time the signers are used), then close.
+	if closeAgent != nil {
+		defer closeAgent()
 	}
 	hkcb, err := d.hostKeyCallback()
 	if err != nil {
@@ -292,8 +297,11 @@ type proxyAddr string
 func (p proxyAddr) Network() string { return "proxy" }
 func (p proxyAddr) String() string  { return string(p) }
 
-// authMethods builds the ssh.AuthMethod list for the configured Auth.
-func (d *sshDialer) authMethods() ([]ssh.AuthMethod, error) {
+// authMethods builds the ssh.AuthMethod list for the configured Auth. For
+// agent auth it also returns a cleanup func that closes the ssh-agent socket
+// (which the returned signers are bound to); the caller must run it once the
+// handshake that consumed the signers is done. It is nil for password auth.
+func (d *sshDialer) authMethods() ([]ssh.AuthMethod, func(), error) {
 	switch d.cfg.Auth {
 	case config.AuthPassword:
 		pw := d.cfg.Password
@@ -306,18 +314,19 @@ func (d *sshDialer) authMethods() ([]ssh.AuthMethod, error) {
 			}
 			return ans, nil
 		})
-		return []ssh.AuthMethod{ki, ssh.Password(pw)}, nil
+		return []ssh.AuthMethod{ki, ssh.Password(pw)}, nil, nil
 	case config.AuthAgent:
-		signers, err := agentSigners()
+		conn, signers, err := agentSigners()
 		if err != nil {
-			return nil, fmt.Errorf("relay: ssh-agent: %w", err)
+			return nil, nil, fmt.Errorf("relay: ssh-agent: %w", err)
 		}
 		if len(signers) == 0 {
-			return nil, errors.New("relay: ssh-agent has no keys")
+			conn.Close()
+			return nil, nil, errors.New("relay: ssh-agent has no keys")
 		}
-		return []ssh.AuthMethod{ssh.PublicKeys(signers...)}, nil
+		return []ssh.AuthMethod{ssh.PublicKeys(signers...)}, func() { _ = conn.Close() }, nil
 	default:
-		return nil, fmt.Errorf("relay: unsupported auth %q", d.cfg.Auth)
+		return nil, nil, fmt.Errorf("relay: unsupported auth %q", d.cfg.Auth)
 	}
 }
 

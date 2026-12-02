@@ -21,23 +21,27 @@ func agentHash(data []byte) string {
 }
 
 // agentSigners connects to the local ssh-agent ($SSH_AUTH_SOCK) and returns
-// its available signers.
-func agentSigners() ([]ssh.Signer, error) {
+// the underlying connection plus the agent's signers. The signers are bound
+// to that connection (x/crypto agent signers hold a back-reference to the
+// socket), so the caller must keep it open until the SSH handshake that uses
+// the signers has finished, and close it afterwards. Closing it earlier makes
+// every Sign() fail with "use of closed network connection".
+func agentSigners() (net.Conn, []ssh.Signer, error) {
 	sock := os.Getenv("SSH_AUTH_SOCK")
 	if sock == "" {
-		return nil, fmt.Errorf("SSH_AUTH_SOCK not set")
+		return nil, nil, fmt.Errorf("SSH_AUTH_SOCK not set")
 	}
 	conn, err := net.Dial("unix", sock)
 	if err != nil {
-		return nil, fmt.Errorf("dial agent socket: %w", err)
+		return nil, nil, fmt.Errorf("dial agent socket: %w", err)
 	}
-	defer conn.Close()
 	a := agent.NewClient(conn)
 	signers, err := a.Signers()
 	if err != nil {
-		return nil, fmt.Errorf("list signers: %w", err)
+		conn.Close()
+		return nil, nil, fmt.Errorf("list signers: %w", err)
 	}
-	return signers, nil
+	return conn, signers, nil
 }
 
 // shellQuote single-quotes a string for safe inclusion in a remote shell
