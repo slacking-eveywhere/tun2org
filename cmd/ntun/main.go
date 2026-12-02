@@ -98,6 +98,21 @@ func selectProfiles(p *config.Profiles, want []string) ([]string, error) {
 	return names, nil
 }
 
+// filterEnabled keeps nondisabled profiles in file order and logs a notice
+// for each disabled one that was selected. Disabled tunnels are ignored:
+// nothing is connected or prompted for them.
+func filterEnabled(profs *config.Profiles, names []string) []string {
+	enabled := make([]string, 0, len(names))
+	for _, n := range names {
+		if c, _ := profs.Get(n); c.Disable {
+			fmt.Fprintf(os.Stderr, "ntun: profile %q is disabled (\"disable\": true), skipping\n", n)
+			continue
+		}
+		enabled = append(enabled, n)
+	}
+	return enabled
+}
+
 // profileLogger builds the per-profile logger: "[abc]: msg", the tag colored
 // with the profile's palette color when stderr is a color terminal.
 func profileLogger(i int, name string) logx.Logger {
@@ -143,6 +158,11 @@ func runUp(args []string) int {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ntun: %v\n", err)
 		return 2
+	}
+	names = filterEnabled(profs, names)
+	if len(names) == 0 {
+		fmt.Fprintln(os.Stderr, "ntun: no enabled profiles to bring up")
+		return 0
 	}
 
 	cfgs := make([]*config.Config, 0, len(names))
@@ -243,17 +263,27 @@ func runCheck(args []string) int {
 		return 2
 	}
 
-	fmt.Printf("%-24s %-10s %-18s %-7s %-26s %s\n", "PROFILE", "DEVICE", "TUN_NETWORK", "ROUTES", "FORWARD", "AUTH")
+	fmt.Printf("%-24s %-7s %-10s %-18s %-7s %-26s %s\n", "PROFILE", "ENABLED", "DEVICE", "TUN_NETWORK", "ROUTES", "FORWARD", "AUTH")
+	disabled := 0
 	for _, n := range names {
 		c, _ := profs.Get(n)
-		fmt.Printf("%-24s %-10s %-18s %-7d %-26s %s\n",
-			n, c.TunDevice, c.TunNetwork, len(c.Routes), c.SSHHostPort(), c.Auth)
+		enabled := "yes"
+		if c.Disable {
+			enabled = "no"
+			disabled++
+		}
+		fmt.Printf("%-24s %-7s %-10s %-18s %-7d %-26s %s\n",
+			n, enabled, c.TunDevice, c.TunNetwork, len(c.Routes), c.SSHHostPort(), c.Auth)
 	}
 	s := ""
 	if len(names) != 1 {
 		s = "s"
 	}
-	fmt.Printf("config OK (%d profile%s)\n", len(names), s)
+	msg := fmt.Sprintf("config OK (%d profile%s", len(names), s)
+	if disabled > 0 {
+		msg += fmt.Sprintf(", %d disabled", disabled)
+	}
+	fmt.Printf("%s)\n", msg)
 	return 0
 }
 

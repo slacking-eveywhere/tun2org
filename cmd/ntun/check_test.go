@@ -100,3 +100,67 @@ func TestSelectProfilesUnknown(t *testing.T) {
 		t.Fatal("unknown profile accepted")
 	}
 }
+
+func TestRunCheckDisabledMarker(t *testing.T) {
+	p := writeCfg(t, `{
+		"on": {"username":"u","forward_server":"a"},
+		"off": {"username":"u","forward_server":"b","disable":true}
+	}`)
+	if rc := runCheck([]string{"--config", p}); rc != 0 {
+		t.Fatalf("runCheck rc = %d, want 0", rc)
+	}
+}
+
+// TestRunCheckDisabledCollisionAllowed: a disabled profile that collides with
+// an enabled one (shared tun_device) must not fail the check.
+func TestRunCheckDisabledCollisionAllowed(t *testing.T) {
+	p := writeCfg(t, `{
+		"a": {"username":"u","forward_server":"a"},
+		"b": {"username":"u","forward_server":"b","disable":true}
+	}`)
+	if rc := runCheck([]string{"--config", p}); rc != 0 {
+		t.Fatalf("runCheck rc = %d, want 0", rc)
+	}
+}
+
+func TestFilterEnabled(t *testing.T) {
+	p := writeCfg(t, `{
+		"a": {"username":"u","forward_server":"a"},
+		"b": {"username":"u","forward_server":"b","disable":true},
+		"c": {"username":"u","forward_server":"c"}
+	}`)
+	profs, err := config.LoadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := profs.Names()
+	got := filterEnabled(profs, all)
+	if strings.Join(got, ",") != "a,c" {
+		t.Fatalf("filterEnabled(%v) = %v, want a,c", all, got)
+	}
+	if len(filterEnabled(profs, []string{"b"})) != 0 {
+		t.Fatal("explicitly-selected disabled profile was not filtered")
+	}
+}
+
+// TestRunUpAllDisabled: every profile disabled => nothing brought up, no
+// connection attempted, exit 0.
+func TestRunUpAllDisabled(t *testing.T) {
+	p := writeCfg(t, `{
+		"off1": {"username":"u","forward_server":"a","disable":true},
+		"off2": {"username":"u","forward_server":"b","disable":true}
+	}`)
+	if rc := runUp([]string{"--config", p}); rc != 0 {
+		t.Fatalf("runUp rc = %d, want 0", rc)
+	}
+}
+
+// TestRunTestAllDisabled: every profile disabled => no probes, exit 0.
+func TestRunTestAllDisabled(t *testing.T) {
+	p := writeCfg(t, `{
+		"off1": {"username":"u","forward_server":"a","disable":true}
+	}`)
+	if rc := runTest([]string{"--config", p}); rc != 0 {
+		t.Fatalf("runTest rc = %d, want 0", rc)
+	}
+}

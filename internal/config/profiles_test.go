@@ -166,3 +166,31 @@ func TestValidateAllDNSListenCollision(t *testing.T) {
 		t.Fatalf("expected dns_listen collision, got %v", err)
 	}
 }
+
+// TestValidateAllDisabledExcluded: a disabled profile shares a tun_device and
+// overlapping networks/routes with an enabled one and must not block it — a
+// disabled tunnel never comes up, so it occupies nothing.
+func TestValidateAllDisabledExcluded(t *testing.T) {
+	p := writeTemp(t, "config.json", `{
+		"a": {"username":"u","forward_server":"h",
+			"routes":["10.0.0.0/8"],"tun_device":"ntun0","tun_network":"198.18.0.1/15"},
+		"b": {"username":"u","forward_server":"h","disable":true,
+			"routes":["10.0.0.0/8"],"tun_device":"ntun0","tun_network":"198.18.0.1/15"}
+	}`)
+	profs, err := config.LoadFile(p)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if err := config.ValidateAll(profs); err != nil {
+		t.Fatalf("disabled profile blocked the enabled set: %v", err)
+	}
+}
+
+// TestValidateAllDisabledStillValidatedIndividually: disabling does not excuse
+// a broken profile — LoadFile still validates its required fields.
+func TestValidateAllDisabledStillValidated(t *testing.T) {
+	p := writeTemp(t, "config.json", `{"b": {"disable":true,"forward_server":"h"}}`)
+	if _, err := config.LoadFile(p); err == nil {
+		t.Fatal("disabled profile missing username accepted")
+	}
+}

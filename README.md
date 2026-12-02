@@ -121,7 +121,8 @@ compose style, with one `[abc]`-prefixed, per-profile-colored log stream
     "auth": "password",
     "routes": ["10.120.0.0/16"],
     "tun_device": "ntun0",
-    "tun_network": "198.18.0.1/15"
+    "tun_network": "198.18.0.1/15",
+    "disable": false
   },
   "external_server": {
     "username": "your-login",
@@ -130,7 +131,8 @@ compose style, with one `[abc]`-prefixed, per-profile-colored log stream
     "auth": "agent",
     "routes": ["172.16.0.0/12"],
     "tun_device": "ntun1",
-    "tun_network": "198.20.0.1/15"
+    "tun_network": "198.20.0.1/15",
+    "disable": true
   }
 }
 ```
@@ -139,11 +141,17 @@ See [config.dummy.json](config.dummy.json) for every option and its
 defaults. Profile names are 1-32 characters of `[a-zA-Z0-9_-]` and become the
 log prefix: `internal_server` logs as `[int]`.
 
+`disable: true` turns a tunnel off without removing it from the config:
+`ntun up`/`ntun test` skip it (no connection, no TUN/routes/state, no
+password prompt), and `ntun check` tags it `ENABLED: no`. A disabled profile
+is also excluded from the cross-profile collision checks below, so it never
+blocks the tunnels that are actually started. Default `false`.
+
 With more than one profile, cross-profile collisions are rejected at load
-time: every profile needs a distinct `tun_device` and a `tun_network`
-(v4/v6) disjoint from every other profile's networks and routes, and
-`dns_listen` addresses must be unique. `ntun check` reports all of this
-without starting anything. Several profiles may share the same
+time: every **enabled** profile needs a distinct `tun_device` and a
+`tun_network` (v4/v6) disjoint from every other enabled profile's networks
+and routes, and `dns_listen` addresses must be unique. `ntun check` reports
+all of this without starting anything. Several profiles may share the same
 `forward_server` (they open separate sessions); `dns_hijack` may be enabled on
 several profiles (it intercepts UDP/53 on its own device only). Reach a
 jump host through `proxy_command` (e.g. `ssh -W %h:%p jumper`) inside a

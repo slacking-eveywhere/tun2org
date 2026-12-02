@@ -112,9 +112,16 @@ func LoadFile(path string) (*Profiles, error) {
 // dns_listen addresses must be unique. dns_hijack is not restricted: it
 // intercepts UDP/53 on its own device only. Several profiles may share the
 // same forward_server (separate sessions).
+//
+// Disabled profiles are excluded: a disabled tunnel never comes up, so it
+// neither needs a unique device/network nor can conflict with the tunnels
+// that do. (Their per-profile fields are still validated at load time.)
 func ValidateAll(p *Profiles) error {
 	owner := map[string]string{}
 	for _, n := range p.names {
+		if p.configs[n].Disable {
+			continue
+		}
 		dev := p.configs[n].TunDevice
 		if prev, ok := owner[dev]; ok {
 			return fmt.Errorf(
@@ -124,7 +131,13 @@ func ValidateAll(p *Profiles) error {
 	}
 
 	for i := 0; i < len(p.names); i++ {
+		if p.configs[p.names[i]].Disable {
+			continue
+		}
 		for j := i + 1; j < len(p.names); j++ {
+			if p.configs[p.names[j]].Disable {
+				continue
+			}
 			if err := pairDisjoint(p.configs[p.names[i]], p.names[i], p.configs[p.names[j]], p.names[j]); err != nil {
 				return err
 			}

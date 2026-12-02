@@ -40,6 +40,12 @@ type Config struct {
 	// Auth is "password" or "agent". Default password.
 	Auth Auth `json:"auth,omitempty"`
 
+	// Disable turns this tunnel off: up/test skip it (no connection, no
+	// TUN/routes/state) and it is excluded from cross-profile collision
+	// checks, so it can be kept as a config entry without affecting the
+	// running set. Default false.
+	Disable bool `json:"disable,omitempty"`
+
 	// HostKey is the base64-encoded SSH public host key for the dialed host.
 	// Empty => insecure (warn). Mirrors legacy behaviour; pin via `ntun test`.
 	HostKey string `json:"host_key,omitempty"`

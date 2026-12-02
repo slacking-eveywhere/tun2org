@@ -213,3 +213,29 @@ func TestLoadIPv6Routes(t *testing.T) {
 		t.Errorf("DNSRemote = %q", c.DNSRemote)
 	}
 }
+
+// TestLoadDisableDefaultFalse: the disable key defaults to false (zero value).
+func TestLoadDisableDefaultFalse(t *testing.T) {
+	p := writeTemp(t, "config.json", `{"internal_server": {"username":"u","forward_server":"h"}}`)
+	profs, err := config.LoadFile(p)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	c, _ := profs.Get("internal_server")
+	if c.Disable {
+		t.Fatal("disable defaults to true, want false")
+	}
+}
+
+// TestLoadDisableTrue: "disable": true parses and is kept.
+func TestLoadDisableTrue(t *testing.T) {
+	p := writeTemp(t, "config.json", `{"internal_server": {"username":"u","forward_server":"h","disable":true}}`)
+	profs, err := config.LoadFile(p)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	c, _ := profs.Get("internal_server")
+	if !c.Disable {
+		t.Fatal("disable:true not applied")
+	}
+}

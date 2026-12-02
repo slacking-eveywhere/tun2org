@@ -46,6 +46,13 @@ func runTest(args []string) int {
 		return 2
 	}
 
+	// Disabled profiles are ignored: no connection is attempted.
+	names = filterEnabled(profs, names)
+	if len(names) == 0 {
+		fmt.Fprintln(os.Stderr, "ntun: no enabled profiles to test")
+		return 0
+	}
+
 	// Prompt for passwords up-front so prompts never interleave.
 	cfgs := make([]*config.Config, 0, len(names))
 	for i, n := range names {

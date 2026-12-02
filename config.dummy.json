@@ -5,6 +5,7 @@
     "forward_server": "10.0.0.5",
     "forward_port": 22,
     "auth": "password",
+    "disable": false,
     "routes": ["10.120.1.10/32", "10.135.0.0/16"],
     "tun_device": "ntun0",
     "tun_network": "198.18.0.1/15",
