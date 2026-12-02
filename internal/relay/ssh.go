@@ -165,16 +165,81 @@ func sshHandshake(ctx context.Context, conn net.Conn, addr string, cfg *ssh.Clie
 	defer timer.Stop()
 	select {
 	case r := <-ch:
-		return r.client, r.err
+		if r.err == nil {
+			return r.client, nil
+		}
+		return nil, handshakeFailedErr(addr, transportDiagnostics(conn), r.err)
 	case <-ctx.Done():
 		_ = conn.Close()
 		<-ch // wait for the handshake goroutine to observe the close
 		return nil, ctx.Err()
 	case <-timer.C:
+		// Capture the transport state before Close reaps a proxy child (so
+		// the "still running" bit is accurate).
+		diag := transportDiagnostics(conn)
 		_ = conn.Close()
 		<-ch
-		return nil, fmt.Errorf("relay: ssh handshake %s: timeout after %s", addr, sshDialTimeout)
+		return nil, handshakeTimeoutErr(addr, diag)
 	}
+}
+
+// transportInfo captures what to tell the user about a transport that failed.
+type transportInfo struct {
+	proxyCmd string // expanded proxy command, or "" when dialing directly
+	proxyUp  bool   // proxy child still running at the moment of the failure
+}
+
+// transportDiagnostics inspects conn for error-reporting context. For a
+// proxy transport it exposes the exact command that was run and whether the
+// child is still alive; for a direct dial it returns zero values.
+func transportDiagnostics(conn net.Conn) transportInfo {
+	p, ok := conn.(*proxyConn)
+	if !ok {
+		return transportInfo{}
+	}
+	return transportInfo{
+		proxyCmd: p.cmdStr,
+		proxyUp:  p.cmd.Process != nil && p.cmd.ProcessState == nil,
+	}
+}
+
+// handshakeTimeoutErr builds an actionable message for the silent-transport
+// case: the full dial timeout elapsed without a single SSH handshake byte.
+func handshakeTimeoutErr(addr string, d transportInfo) error {
+	if d.proxyCmd == "" {
+		return fmt.Errorf(
+			"relay: ssh handshake %s: timeout after %s: the server sent no SSH banner (filtered/blackholed, or wrong port)\n"+
+				"  diagnose: check reachability with: nc -vz %s",
+			addr, sshDialTimeout, addr)
+	}
+	state := "still running"
+	if !d.proxyUp {
+		state = "exited during the timeout"
+	}
+	return fmt.Errorf(
+		"relay: ssh handshake %s: timeout after %s: the proxy command produced no SSH traffic\n"+
+			"  proxy command: %s\n"+
+			"  proxy process: %s\n"+
+			"  common causes:\n"+
+			"    - the jump/bastion needs interactive auth (e.g. a password prompt as the wrong user or no agent key):\n"+
+			"      use 'user@bastion' in the proxy command and run ntun as the user owning the agent keys\n"+
+			"    - the bastion cannot reach the target host:port (%s)\n"+
+			"  diagnose: run the proxy command by hand; add -v to the proxy command (and to ntun's proxy_command)\n"+
+			"            to see exactly where it stalls",
+		addr, sshDialTimeout, d.proxyCmd, state, addr)
+}
+
+// handshakeFailedErr wraps a fast handshake failure (the transport closed
+// rather than going silent) with transport context.
+func handshakeFailedErr(addr string, d transportInfo, err error) error {
+	if d.proxyCmd == "" {
+		return fmt.Errorf("relay: ssh handshake %s: %w", addr, err)
+	}
+	return fmt.Errorf(
+		"relay: ssh handshake %s: proxy transport closed before the handshake completed: %w\n"+
+			"  proxy command: %s\n"+
+			"  diagnose: run it by hand (add -v) to see why it refuses or exits",
+		addr, err, d.proxyCmd)
 }
 
 // dialSSHTransport returns a net.Conn to the SSH server, either by a direct
@@ -197,8 +262,9 @@ func (d *sshDialer) dialSSHTransport(ctx context.Context, addr string) (net.Conn
 	return conn, nil
 }
 
-// sshDialTimeout bounds direct TCP dials and parts of the proxy setup.
-const sshDialTimeout = 20 * time.Second
+// sshDialTimeout bounds direct TCP dials and parts of the proxy setup. It is a
+// var (not const) so tests can shorten it.
+var sshDialTimeout = 20 * time.Second
 
 // dialProxyCommand starts cmdStr (via `sh -c`) and wires its stdin/stdout as a
 // net.Conn. %h and %p in cmdStr are replaced with addr's host and port. The
@@ -234,7 +300,7 @@ func dialProxyCommand(ctx context.Context, cmdStr, addr string) (net.Conn, error
 		case <-stop:
 		}
 	}()
-	return &proxyConn{cmd: cmd, stdin: stdin, stdout: stdout, stop: stop}, nil
+	return &proxyConn{cmd: cmd, cmdStr: expanded, stdin: stdin, stdout: stdout, stop: stop}, nil
 }
 
 // killProcessGroup sends SIGKILL to cmd's process group (cmd + descendants).
@@ -258,6 +324,7 @@ func expandProxyCommand(cmdStr, host, port string) string {
 // Deadlines and address calls are no-ops.
 type proxyConn struct {
 	cmd    *exec.Cmd
+	cmdStr string // the expanded command, for error diagnostics
 	stdin  io.WriteCloser
 	stdout io.Reader
 	stop   chan struct{}
